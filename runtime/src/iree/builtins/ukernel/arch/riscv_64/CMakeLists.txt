@@ -67,7 +67,7 @@ iree_bitcode_library(
   SRCS
     "mmt4d_riscv_64_zvfhmin.c"
   COPTS
-    "-march=rv64gc_zvfhmin"
+    "-march=rv64gcv_zvfhmin"
 )
 
 iree_bitcode_library(
@@ -86,7 +86,7 @@ iree_bitcode_library(
   SRCS
     "mmt4d_riscv_64_zvfh.c"
   COPTS
-    "-march=rv64gc_zvfh"
+    "-march=rv64gcv_zvfh"
 )
 
 iree_link_bitcode(
@@ -117,21 +117,26 @@ iree_select_compiler_opts(IREE_UK_COPTS_RISCV_64_V
 
 iree_select_compiler_opts(IREE_UK_COPTS_RISCV_64_ZVFHMIN
   CLANG_OR_GCC
-    "-march=rv64gc_zvfhmin"
+    "-march=rv64gcv_zvfhmin"
 )
 
 iree_select_compiler_opts(IREE_UK_COPTS_RISCV_64_ZVFH
   CLANG_OR_GCC
-    "-march=rv64gc_zvfh"
+    "-march=rv64gcv_zvfh"
 )
 
 check_cxx_compiler_flag("${IREE_UK_COPTS_RISCV_64_V}" IREE_UK_BUILD_RISCV_64_V)
-check_cxx_compiler_flag("${IREE_UK_COPTS_RISCV_64_ZVFH}" IREE_UK_BUILD_RISCV_64_ZVFH)
+# Patched: GCC 13.3 (Ubuntu apt cross-toolchain) accepts -march=rv64gcv_zvfh{,min} but
+# does not implement the f16 vector intrinsics (`vfloat16m2_t`, `__riscv_vle16_v_f16m2`,
+# etc.) those ukernels need. The default check_cxx_compiler_flag only validates the flag,
+# not the intrinsic surface, so it would build and fail. Hard-disable until we move to
+# GCC 14+ or a clang RISC-V toolchain.
+set(IREE_UK_BUILD_RISCV_64_ZVFH OFF)
 
 # CPU features that we will try checking compiler support for, unless
 # we set them to OFF below.
 
-set(IREE_UK_TRY_RISCV_64_ZVFHMIN ON)
+set(IREE_UK_TRY_RISCV_64_ZVFHMIN OFF)
 
 # Compiler emits '__extendhfsf2' call for the
 # C code below. So, the following test checks whether
