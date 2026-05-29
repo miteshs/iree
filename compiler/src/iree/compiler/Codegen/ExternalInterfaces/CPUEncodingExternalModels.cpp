@@ -1036,6 +1036,22 @@ enumerateMatmulTileRiscv64(TypeRange elementTypes, DictionaryAttr config) {
       };
     }
   }
+  if (lhs.isSignlessInteger(8) && rhs.isSignlessInteger(8) &&
+      out.isSignlessInteger(32)) {
+    // Matches the RV64+V s8s8s32 mmt4d ukernel
+    // (mmt4d_riscv_64_v.c / mmt4d_riscv_64_tiles.inl): M0 in {1,2,4,7}, K0=1,
+    // N0 = vlen/8 (i32 accumulators in an LMUL=4 group), same convention as the
+    // f32 path above. The narrow-M truncations {4,2,1} are what route the M=1
+    // GEMV decode matmuls to the ukernel (previously int8 fell through to the
+    // empty fallback, so no mmt4d formed and the ukernel never dispatched).
+    int N0 = vlen / 8;
+    return {
+        TileMxNxK{7, N0, 1}, // Aim to use the widening-MAC ukernel tile.
+        TileMxNxK{4, N0, 1}, // Truncation of the above.
+        TileMxNxK{2, N0, 1}, // Truncation of the above.
+        TileMxNxK{1, N0, 1}, // Truncation of the above (M=1 GEMV decode).
+    };
+  }
   // Fallback - no architecture-optimized tile size for this case.
   return {};
 }
