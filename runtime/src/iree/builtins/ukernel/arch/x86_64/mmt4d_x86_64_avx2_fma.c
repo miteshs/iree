@@ -265,6 +265,74 @@ void iree_uk_mmt4d_tile_s8s8s32_8x8x2_x86_64_avx2_fma(
   }
 }
 
+// s16 (LHS, activation) x u4 (RHS, unsigned int4 weight) -> s32, AVX2.
+// This is the AVX2 counterpart of the AVX512-VNNI s16u4s32 vecmat kernel, for
+// boxes without VNNI. Since AVX2 has no VPDPBUSD, we widen the u4 RHS to s16 and
+// use VPMADDWD (_mm256_madd_epi16), exactly like the s8s8s32 avx2 kernel. The u4
+// values are unsigned (0..15), so a zero-extension to i16 stays non-negative and
+// is read correctly by the signed VPMADDWD -- no sign-extension or bias is
+// needed (the q4_0 zero-point is applied by the surrounding dequant epilogue,
+// not here). Tile is N0=8 (one ymm of 8xs32 accumulators), K0=2 (the VPMADDWD
+// pair). RHS packing matches iree_uk_mmt4d_tile_s16u4s32_generic: one byte per
+// (k-step, N), low nibble = even k, high nibble = odd k.
+IREE_UK_ATTRIBUTE_ALWAYS_INLINE static inline void
+iree_uk_mmt4d_tile_s16u4s32_1x8x2_to_4x8x2_x86_64_avx2_fma(
+    void* IREE_UK_RESTRICT out_tile, const void* IREE_UK_RESTRICT lhs_panel,
+    const void* IREE_UK_RESTRICT rhs_panel,
+    const iree_uk_mmt4d_params_t* params, int M0) {
+  IREE_UK_ASSERT(M0 >= 1 && M0 <= 4 && iree_uk_is_po2_u32(M0));
+  iree_uk_int32_t* IREE_UK_RESTRICT out_ptr = out_tile;
+  const iree_uk_int16_t* IREE_UK_RESTRICT lhs_ptr = lhs_panel;
+  const iree_uk_uint8_t* IREE_UK_RESTRICT rhs_ptr = rhs_panel;
+  __m256i acc[4];
+  if (params->flags & IREE_UK_FLAG_MMT4D_ACCUMULATE) {
+    IREE_UK_UNROLL for (int i = 0; i < M0; ++i) {
+      acc[i] = _mm256_loadu_si256((__m256i*)(out_ptr + i * 8));
+    }
+  } else {
+    IREE_UK_UNROLL for (int i = 0; i < M0; ++i) {
+      acc[i] = _mm256_setzero_si256();
+    }
+  }
+
+  const __m128i mask_0f = _mm_set1_epi8(0x0f);
+  for (int k = 0; k < params->K; ++k) {
+    // Load 8 RHS bytes: byte j holds N-lane j's (k0 = low nibble, k1 = high
+    // nibble).
+    __m128i rhs_bytes = _mm_loadl_epi64((const __m128i*)rhs_ptr);
+    rhs_ptr += 8;
+    __m128i rhs_lo_u4 = _mm_and_si128(rhs_bytes, mask_0f);  // k0 per N (8 bytes)
+    __m128i rhs_hi_u4 =
+        _mm_and_si128(_mm_srli_epi16(rhs_bytes, 4), mask_0f);  // k1 per N
+    // Interleave to byte order [n0k0, n0k1, n1k0, n1k1, ...] then zero-extend to
+    // 16xi16 (u4 values 0..15 stay non-negative).
+    __m256i rhs_i16 =
+        _mm256_cvtepu8_epi16(_mm_unpacklo_epi8(rhs_lo_u4, rhs_hi_u4));
+    IREE_UK_UNROLL for (int i = 0; i < M0; ++i) {
+      // Broadcast row i's (k0, k1) s16 pair across the 8 N lanes: each 32-bit
+      // lane becomes (k0 low i16, k1 high i16) == [k0, k1, k0, k1, ...].
+      __m256i lhs_i16 =
+          _mm256_set1_epi32(*(const iree_uk_int32_t*)(lhs_ptr + i * 2));
+      acc[i] = _mm256_add_epi32(acc[i], _mm256_madd_epi16(lhs_i16, rhs_i16));
+    }
+    lhs_ptr += M0 * 2;
+  }
+
+  IREE_UK_UNROLL for (int i = 0; i < M0; ++i) {
+    _mm256_storeu_si256((__m256i*)(out_ptr + i * 8), acc[i]);
+  }
+}
+
+IREE_UK_MMT4D_TILE_FUNC_IMPL_FOR_M0(
+    iree_uk_mmt4d_tile_s16u4s32_1x8x2_to_4x8x2_x86_64_avx2_fma,
+    iree_uk_mmt4d_tile_s16u4s32_1x8x2_x86_64_avx2_fma, 1)
+IREE_UK_MMT4D_TILE_FUNC_IMPL_FOR_M0(
+    iree_uk_mmt4d_tile_s16u4s32_1x8x2_to_4x8x2_x86_64_avx2_fma,
+    iree_uk_mmt4d_tile_s16u4s32_2x8x2_x86_64_avx2_fma, 2)
+IREE_UK_MMT4D_TILE_FUNC_IMPL_FOR_M0(
+    iree_uk_mmt4d_tile_s16u4s32_1x8x2_to_4x8x2_x86_64_avx2_fma,
+    iree_uk_mmt4d_tile_s16u4s32_4x8x2_x86_64_avx2_fma, 4)
+
 IREE_UK_ATTRIBUTE_ALWAYS_INLINE static inline void
 iree_uk_mmt4d_tile_s16s16s32_1x8x2_to_8x8x2_x86_64_avx2_fma(
     void* IREE_UK_RESTRICT out_tile, const void* IREE_UK_RESTRICT lhs_panel,

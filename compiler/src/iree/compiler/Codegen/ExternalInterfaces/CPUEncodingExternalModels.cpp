@@ -1249,6 +1249,13 @@ static SmallVector<TileMxNxK> enumerateMatmulTileX86_64(TypeRange elementTypes,
           TileMxNxK{1, 32, 8}, // Aim to use VPDPBUSD (zmm).
       };
     }
+    if (hasFeature(config, "+avx2")) {
+      return {
+          TileMxNxK{4, 8, 2}, // Aim to use VPMADDWD (ymm) on widened u4.
+          TileMxNxK{2, 8, 2}, // Truncation of the above.
+          TileMxNxK{1, 8, 2}, // Truncation of the above (vecmat / decode).
+      };
+    }
   }
 
   // Fallback - no architecture-optimized tile size for this case.
