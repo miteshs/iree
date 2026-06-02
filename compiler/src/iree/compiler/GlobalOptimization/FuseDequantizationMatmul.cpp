@@ -55,10 +55,14 @@ isContractionWithTwoReductions(linalg::GenericOp genericOp) {
 // Checks if the passed op is a dequantization on grouped input
 // This function checks that the genericOp:
 // 1. Has a body like:
-//      arith.extui
+//      arith.extui  (optional; see below)
 //      arith.uitofp
 //      arith.subf
 //      arith.mulf
+//    The leading arith.extui is optional: MLIR's UIToFPOfExtUI canonicalization
+//    folds `uitofp(extui(i4->i32))` into `uitofp(i4)`, which runs before this
+//    pass. The narrow-int dequant is still detected via the bitwidth check
+//    below (input element type narrower than output), so both forms match.
 // 2. Increases the bit width of the input
 // 3. Has 3 parallel dims
 // 4. Has 2 (weights, scales) or 3 (weights, scales, zero points)
@@ -125,14 +129,19 @@ static LogicalResult isGroupedDequantizationOp(linalg::GenericOp genericOp) {
     }
   }
 
-  // Producer of arith.uitofp op is arith.extui
+  // Producer of arith.uitofp op is (optionally) arith.extui.
+  // The UIToFPOfExtUI arith canonicalization folds uitofp(extui(x)) -> uitofp(x)
+  // before this pass runs, so the extui may be absent. Accept both:
+  //  - extui present  : the classic unfolded form.
+  //  - extui absent    : the uitofp consumes the quantized value directly (a
+  //                      block argument with no defining op) -- the folded form.
+  // Any OTHER defining op feeding the uitofp means this is not a simple
+  // narrow-int dequant, so reject it. The bitwidth check below validates the
+  // narrow-to-wide property either way.
   {
     producerOutput = producer->getOperand(0);
-    producer = producerOutput.getDefiningOp();
-    if (!producer) {
-      return failure();
-    }
-    if (!matchPattern(producer, m_Op<arith::ExtUIOp>())) {
+    Operation *extProducer = producerOutput.getDefiningOp();
+    if (extProducer && !matchPattern(extProducer, m_Op<arith::ExtUIOp>())) {
       return failure();
     }
   }
