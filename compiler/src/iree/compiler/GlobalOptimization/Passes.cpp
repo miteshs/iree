@@ -169,6 +169,18 @@ void buildGlobalOptimizationPassPipeline(
         return createDemoteContractionInputsPass(
             clDemoteContractionInputsType, clDemoteContractionInputsOperations);
       })
+      // Fuse elementwise ops before the dequant-matmul matcher. Frontends like
+      // torch/turbine emit the dequant (extui/uitofp/subf/mulf) and the grouped
+      // matmul (broadcast-mul + multi-reduction sum) as separate fine-grained
+      // linalg.generic ops. createFuseDequantizationMatmulPass's matcher requires
+      // the dequant to be a single generic and the matmul a single contraction
+      // with two reduction dims; without this pre-fusion it no-ops on such input
+      // (the ElementwiseOpFusion that would coalesce them otherwise only runs
+      // later, in DispatchCreation). fuseMultiReduction (default true) folds the
+      // broadcast-mul into the 2-reduction sum to form the contraction. Gated on
+      // the same reassociation flag so it only affects that (e.g. int4/q4_0) path.
+      .addPredicatedPass(clEnableQuantizedMatmulReassociation,
+                         DispatchCreation::createElementwiseOpFusionPass)
       .addPredicatedPass(clEnableQuantizedMatmulReassociation,
                          createFuseDequantizationMatmulPass)
       .addPass(IREE::Flow::createCanonicalizePass)
